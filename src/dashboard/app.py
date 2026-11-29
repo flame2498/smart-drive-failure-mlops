@@ -26,7 +26,10 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .main { background-color: #0e1117; }
+    [data-testid="stMetric"] { border-top: 2px solid #50d5ba; }
+    [role="tablist"] { flex-wrap: wrap; gap: .45rem; }
+    button[role="tab"] { padding: .55rem .85rem; border-radius: .5rem; }
+    button[role="tab"][aria-selected="true"] { background: #203c40; }
     .stMetric { background-color: #1e222d; padding: 12px; border-radius: 8px; border: 1px solid #2d313e; }
     .risk-critical { background-color: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; color: #ef4444; padding: 12px; border-radius: 8px; font-weight: bold; }
     .risk-warning { background-color: rgba(245, 158, 11, 0.15); border: 1px solid #f59e0b; color: #f59e0b; padding: 12px; border-radius: 8px; font-weight: bold; }
@@ -82,7 +85,7 @@ df_raw = load_fleet_data()
 failing_drives, healthy_drives = get_sample_drives(df_raw)
 
 # Sidebar
-st.sidebar.image("https://img.icons8.com/fluency/96/server.png", width=64)
+st.sidebar.caption("STORAGE RELIABILITY")
 st.sidebar.title("SRE Cloud Console")
 st.sidebar.markdown("**Predictive Maintenance Platform**")
 st.sidebar.markdown("---")
@@ -95,7 +98,7 @@ st.sidebar.markdown("---")
 
 # Header Title
 st.title("💾 Data Center Hard Drive Failure Intelligence")
-st.caption("Enterprise MLOps predictive maintenance engine monitoring 59,000+ drives across cloud storage arrays.")
+st.caption("Inspect fleet health, simulate sensor changes, and compare seven-day failure forecasts.")
 
 # Top KPIs
 col1, col2, col3, col4 = st.columns(4)
@@ -104,7 +107,7 @@ with col1:
 with col2:
     st.metric("Telemetry Records", f"{len(df_raw):,}")
 with col3:
-    st.metric("Test Failure Recall", f"{metrics.get('test_recall', 0.322) * 100:.1f}%")
+    st.metric("Test Failure Recall", f"{metrics['test_recall']:.1%}" if "test_recall" in metrics else "Unavailable")
 with col4:
     st.metric("Failure SLA Window", "7 Days")
 
@@ -126,14 +129,15 @@ with tab1:
 
     with col_left:
         # Drive models breakdown
-        model_counts = df_raw.select("model").to_pandas()["model"].value_counts().reset_index()
+        model_counts = df_raw.select(["serial_number", "model"]).unique().select("model").to_pandas()["model"].value_counts().reset_index()
         model_counts.columns = ["Model", "Count"]
-        fig_models = px.pie(
+        fig_models = px.bar(
             model_counts,
-            names="Model",
-            values="Count",
+            x="Count",
+            y="Model",
+            orientation="h",
             title="Drive Fleet Distribution by Hardware Model",
-            hole=0.45,
+            labels={"Count": "Drives"},
             color_discrete_sequence=px.colors.sequential.Teal,
         )
         fig_models.update_layout(template="plotly_dark")
@@ -141,12 +145,14 @@ with tab1:
 
     with col_right:
         # Temperature distribution across fleet
-        temp_series = df_raw.select("smart_194_raw").to_pandas()["smart_194_raw"].dropna()
-        fig_temp = px.histogram(
-            temp_series,
-            nbins=35,
-            title="Drive Temperature Distribution (°C)",
-            color_discrete_sequence=["#38bdf8"],
+        temperatures = (
+            df_raw.select(pl.col("smart_194_raw").drop_nulls().round(0).alias("Temperature"))
+            .group_by("Temperature").len().sort("Temperature").to_pandas()
+        )
+        fig_temp = px.bar(
+            temperatures, x="Temperature", y="len", title="Recorded Drive Temperatures",
+            labels={"Temperature": "Temperature (°C)", "len": "Telemetry records"},
+            color_discrete_sequence=["#73a9ed"],
         )
         fig_temp.update_layout(template="plotly_dark", xaxis_title="Temperature (°C)", yaxis_title="Count")
         st.plotly_chart(fig_temp, use_container_width=True)
@@ -304,11 +310,14 @@ with tab2:
             go.Scatter(
                 x=drive_history["date"],
                 y=drive_history["smart_194_raw"],
+                yaxis="y2",
                 name="Temperature °C (SMART 194)",
                 line=dict(color="#06b6d4", width=2, dash="dot"),
             )
         )
-        fig_traj.update_layout(template="plotly_dark", height=320, xaxis_title="Date", yaxis_title="Sensor Value")
+        fig_traj.update_layout(template="plotly_dark", height=320, xaxis_title="Date", yaxis_title="Sector / error count",
+            yaxis2=dict(title="Temperature (°C)", overlaying="y", side="right"),
+            legend=dict(orientation="h", y=-0.25))
         st.plotly_chart(fig_traj, use_container_width=True)
 
 
@@ -362,6 +371,8 @@ with tab3:
     res_col1, res_col2 = st.columns([1, 2])
     with res_col1:
         st.metric("Simulated Failure Risk", f"{sim_prob * 100:.2f}%")
+        st.progress(min(1.0, max(0.0, sim_prob)))
+        st.caption("Warning at 40% · Critical at 75%")
     with res_col2:
         if sim_prob >= 0.75:
             st.error("🚨 CRITICAL: Severe failure probability within 7 days. Evacuate data immediately.")
@@ -404,7 +415,17 @@ with tab4:
                     "Status": "DRIFT" if col_stats["drift_detected"] else "STABLE",
                 }
             )
-        st.dataframe(pd.DataFrame(drift_rows), use_container_width=True)
+        if drift_rows:
+            drift_table = pd.DataFrame(drift_rows).sort_values("PSI Score", ascending=False)
+            drift_chart = px.bar(
+                drift_table, x="PSI Score", y="Sensor Feature", orientation="h", color="Status",
+                color_discrete_map={"DRIFT": "#f5ae60", "STABLE": "#50d5ba"},
+                title="Sensor distribution shift", hover_data=["KS Statistic", "KS p-value"],
+            )
+            drift_chart.add_vline(x=0.1, line_dash="dot", annotation_text="PSI threshold")
+            drift_chart.update_yaxes(autorange="reversed")
+            st.plotly_chart(drift_chart, use_container_width=True)
+            st.dataframe(drift_table, use_container_width=True)
     else:
         st.info("No drift report found. Run `python -m src.monitoring.drift` to generate report.")
 
@@ -442,10 +463,48 @@ with selection_tab:
         st.warning("The benchmark report could not be read. Regenerate it with `python -m src.models.benchmark`.")
     else:
         st.caption(source)
+        names = {
+            "Logistic_Regression_Baseline": "Logistic regression",
+            "Random_Forest_Ensemble": "Random forest",
+            "LightGBM_Default_Baseline": "LightGBM baseline",
+            "LightGBM_Optuna_Champion": "LightGBM · Optuna",
+        }
+        scores = scores.rename(index=names)
         criterion = st.selectbox("Rank models by", scores.columns.tolist())
         ranked = scores.sort_values(criterion, ascending=False, kind="stable")
         best = ranked[criterion].max()
         leaders = ranked.index[ranked[criterion] == best]
-        st.metric(criterion, f"{best:.2%}")
-        st.write("Highest scoring: " + ", ".join(str(name).replace("_", " ") for name in leaders))
+        descriptions = {
+            "Failure recall": "Share of failure-positive records that triggered an alert.",
+            "Precision": "Share of alerts that corresponded to a failure-positive record.",
+            "F2 score": "Balances alert precision and failure recall, weighting recall more heavily.",
+            "F1 score": "Balances alert precision and failure recall equally.",
+            "Average precision (PR-AUC)": "Summarizes precision across recall levels as the alert threshold varies.",
+            "ROC-AUC": "Measures how often a failure-positive record ranks above a negative record.",
+        }
+        st.caption(descriptions[criterion])
+        st.write("**Highest scoring** · " + ", ".join(map(str, leaders)) + f" ({best:.2%})")
+        chart = px.bar(
+            ranked.reset_index(), x=criterion, y="Model", orientation="h",
+            text=criterion, color_discrete_sequence=["#50d5ba"],
+        )
+        chart.update_traces(texttemplate="%{x:.2%}", textposition="outside", cliponaxis=False)
+        chart.update_xaxes(tickformat=".0%", rangemode="tozero")
+        chart.update_yaxes(autorange="reversed", title=None)
+        chart.update_layout(height=280, margin=dict(l=10, r=70, t=15, b=20))
+        st.plotly_chart(chart, use_container_width=True)
+        st.subheader("Model comparison")
         st.dataframe(ranked.mul(100).round(2).add_suffix(" (%)"), use_container_width=True)
+        if {"Precision", "Failure recall"}.issubset(scores.columns):
+            left, right = st.columns(2)
+            first = ranked.iloc[0]
+            left.metric("Failures detected per 100 positive records", f"{100 * first['Failure recall']:.1f}")
+            right.metric("True alerts per 100 alerts", f"{100 * first['Precision']:.1f}")
+            st.caption(f"Operating point for {ranked.index[0]} at the benchmark threshold of 0.50.")
+        with st.expander("How do the models differ?"):
+            st.markdown(
+                "- **Logistic regression** combines the sensor features in a weighted linear score.\n"
+                "- **Random forest** averages trees trained on different samples of the fleet.\n"
+                "- **LightGBM baseline** builds trees sequentially to improve earlier predictions.\n"
+                "- **LightGBM · Optuna** uses tuned tree settings and failure-class weighting."
+            )
