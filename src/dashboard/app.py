@@ -90,14 +90,14 @@ st.sidebar.title("SRE Cloud Console")
 st.sidebar.markdown("**Predictive Maintenance Platform**")
 st.sidebar.markdown("---")
 
-st.sidebar.markdown("**Model Type:** LightGBM")
+st.sidebar.markdown("**Model used for predictions:** LightGBM")
 st.sidebar.markdown(f"**Features:** {len(feature_cols)} Domain Sensors")
-st.sidebar.markdown("**SLA Horizon:** 7 Days Ahead")
+st.sidebar.markdown("**Prediction window:** Next 7 days")
 st.sidebar.markdown("**Dataset:** Backblaze Q1 2024")
 st.sidebar.markdown("---")
 
 # Header Title
-st.title("💾 Data Center Hard Drive Failure Intelligence")
+st.title("Drive Failure Dashboard")
 st.caption("Inspect fleet health, simulate sensor changes, and compare seven-day failure forecasts.")
 
 # Top KPIs
@@ -107,24 +107,24 @@ with col1:
 with col2:
     st.metric("Telemetry Records", f"{len(df_raw):,}")
 with col3:
-    st.metric("Test Failure Recall", f"{metrics['test_recall']:.1%}" if "test_recall" in metrics else "Unavailable")
+    st.metric("Deployed Model Recall (Test)", f"{metrics['test_recall']:.1%}" if "test_recall" in metrics else "Unavailable")
 with col4:
     st.metric("Failure SLA Window", "7 Days")
 
 # Tabs
 tab1, tab2, tab3, tab4, selection_tab = st.tabs(
     [
-        "📊 Fleet Health Overview",
-        "🔍 Drive Telemetry Inspector",
-        "🧪 What-If Risk Simulator",
-        "🛡️ MLOps Drift Observability",
-        "🏆 Best Model Selection",
+        "Fleet Overview",
+        "Drive Details",
+        "Risk Simulator",
+        "Sensor Drift",
+        "Compare Models",
     ]
 )
 
 # ----------------- TAB 1: FLEET HEALTH OVERVIEW -----------------
 with tab1:
-    st.subheader("Data Center Storage Fleet Distribution")
+    st.subheader("Drives and Temperatures")
     col_left, col_right = st.columns([1, 1])
 
     with col_left:
@@ -173,7 +173,7 @@ with tab1:
 
 # ----------------- TAB 2: DRIVE INSPECTOR -----------------
 with tab2:
-    st.subheader("Individual Drive Telemetry & Risk Inspector")
+    st.subheader("Look Up a Drive")
 
     col_sel1, col_sel2 = st.columns([2, 1])
     with col_sel1:
@@ -323,7 +323,7 @@ with tab2:
 
 # ----------------- TAB 3: WHAT-IF SIMULATOR -----------------
 with tab3:
-    st.subheader("🧪 What-If Storage Telemetry Simulator")
+    st.subheader("Try Different Sensor Readings")
     st.markdown("Simulate synthetic sensor spikes to test the predictive model's sensitivity and decision boundaries:")
 
     col_sim1, col_sim2, col_sim3 = st.columns(3)
@@ -384,7 +384,7 @@ with tab3:
 
 # ----------------- TAB 4: MLOPS DRIFT OBSERVABILITY -----------------
 with tab4:
-    st.subheader("🛡️ Telemetry Sensor Drift & Distribution Observability")
+    st.subheader("Changes in Sensor Readings")
     st.markdown(
         "Statistical drift monitoring using **Kolmogorov-Smirnov 2-Sample Tests** and **Population Stability Index (PSI)** against training baseline:"
     )
@@ -431,12 +431,12 @@ with tab4:
 
 
 with selection_tab:
-    st.subheader("Best Model Selection")
+    st.subheader("Compare Failure Prediction Models")
     report_path = Path("reports/model_benchmark.json")
     try:
         if report_path.exists():
             rows = json.loads(report_path.read_text())
-            source = "Latest completed benchmark · shared temporal test set"
+            source = "All four models were evaluated on the same held-out telemetry. An alert means a model score of 0.50 or higher."
         else:
             # Published comparison from the README, reported to two decimal places.
             rows = [
@@ -467,44 +467,48 @@ with selection_tab:
             "Logistic_Regression_Baseline": "Logistic regression",
             "Random_Forest_Ensemble": "Random forest",
             "LightGBM_Default_Baseline": "LightGBM baseline",
-            "LightGBM_Optuna_Champion": "LightGBM · Optuna",
+            "LightGBM_Optuna_Champion": "Tuned LightGBM",
         }
         scores = scores.rename(index=names)
-        criterion = st.selectbox("Rank models by", scores.columns.tolist())
-        ranked = scores.sort_values(criterion, ascending=False, kind="stable")
-        best = ranked[criterion].max()
-        leaders = ranked.index[ranked[criterion] == best]
-        descriptions = {
-            "Failure recall": "Share of failure-positive records that triggered an alert.",
-            "Precision": "Share of alerts that corresponded to a failure-positive record.",
-            "F2 score": "Balances alert precision and failure recall, weighting recall more heavily.",
-            "F1 score": "Balances alert precision and failure recall equally.",
-            "Average precision (PR-AUC)": "Summarizes precision across recall levels as the alert threshold varies.",
-            "ROC-AUC": "Measures how often a failure-positive record ranks above a negative record.",
+        main_metrics = [metric for metric in ("Failure recall", "Precision") if metric in scores]
+        plain_labels = {
+            "Failure recall": "Failure records caught (%)",
+            "Precision": "Alerts that were correct (%)",
         }
-        st.caption(descriptions[criterion])
-        st.write("**Highest scoring** · " + ", ".join(map(str, leaders)) + f" ({best:.2%})")
-        chart = px.bar(
-            ranked.reset_index(), x=criterion, y="Model", orientation="h",
-            text=criterion, color_discrete_sequence=["#50d5ba"],
-        )
-        chart.update_traces(texttemplate="%{x:.2%}", textposition="outside", cliponaxis=False)
-        chart.update_xaxes(tickformat=".0%", rangemode="tozero")
-        chart.update_yaxes(autorange="reversed", title=None)
-        chart.update_layout(height=280, margin=dict(l=10, r=70, t=15, b=20))
-        st.plotly_chart(chart, use_container_width=True)
-        st.subheader("Model comparison")
-        st.dataframe(ranked.mul(100).round(2).add_suffix(" (%)"), use_container_width=True)
-        if {"Precision", "Failure recall"}.issubset(scores.columns):
-            left, right = st.columns(2)
-            first = ranked.iloc[0]
-            left.metric("Failures detected per 100 positive records", f"{100 * first['Failure recall']:.1f}")
-            right.metric("True alerts per 100 alerts", f"{100 * first['Precision']:.1f}")
-            st.caption(f"Operating point for {ranked.index[0]} at the benchmark threshold of 0.50.")
+        if main_metrics:
+            cards = st.columns(len(main_metrics))
+            for card, metric in zip(cards, main_metrics):
+                best = scores[metric].max()
+                leaders = scores.index[scores[metric] == best]
+                card.metric(
+                    "Catches the most failures" if metric == "Failure recall" else "Most accurate alerts",
+                    f"{best:.2%}",
+                )
+                card.write(", ".join(map(str, leaders)))
+
+            comparison = scores.sort_values(main_metrics[0], ascending=False)[main_metrics]
+            st.dataframe(
+                comparison.mul(100).rename(columns=plain_labels).round(2),
+                use_container_width=True,
+            )
+            st.caption(
+                "Read each column out of 100. For example, 40% of failure records caught means "
+                "40 out of 100 records labeled as an upcoming failure triggered an alert. "
+                "1% of alerts correct means about 1 out of 100 alerts corresponded to an upcoming failure."
+            )
+
+        with st.expander("All benchmark metrics"):
+            criterion = st.selectbox("Sort by", scores.columns.tolist())
+            ranked = scores.sort_values(criterion, ascending=False)
+            st.dataframe(ranked.mul(100).round(2).add_suffix(" (%)"), use_container_width=True)
+            st.caption(
+                "F1 gives equal weight to failures caught and correct alerts. F2 favors catching more failures. "
+                "Average precision and ROC-AUC summarize model performance across alert thresholds."
+            )
         with st.expander("How do the models differ?"):
             st.markdown(
                 "- **Logistic regression** combines the sensor features in a weighted linear score.\n"
                 "- **Random forest** averages trees trained on different samples of the fleet.\n"
                 "- **LightGBM baseline** builds trees sequentially to improve earlier predictions.\n"
-                "- **LightGBM · Optuna** uses tuned tree settings and failure-class weighting."
+                "- **Tuned LightGBM** uses tuned tree settings and failure-class weighting."
             )
