@@ -213,6 +213,9 @@ def run_benchmark():
     print("BENCHMARK SUMMARY LEADERBOARD")
     print("=" * 70)
     summary_df = pl.DataFrame(results).sort("test_recall", descending=True)
+    report_path = Path("reports/model_benchmark.json")
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_df.write_json(report_path)
     print(summary_df)
     return summary_df
 

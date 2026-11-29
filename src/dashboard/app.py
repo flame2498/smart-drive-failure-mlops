@@ -109,12 +109,13 @@ with col4:
     st.metric("Failure SLA Window", "7 Days")
 
 # Tabs
-tab1, tab2, tab3, tab4 = st.tabs(
+tab1, tab2, tab3, tab4, selection_tab = st.tabs(
     [
         "📊 Fleet Health Overview",
         "🔍 Drive Telemetry Inspector",
         "🧪 What-If Risk Simulator",
         "🛡️ MLOps Drift Observability",
+        "🏆 Best Model Selection",
     ]
 )
 
@@ -406,3 +407,45 @@ with tab4:
         st.dataframe(pd.DataFrame(drift_rows), use_container_width=True)
     else:
         st.info("No drift report found. Run `python -m src.monitoring.drift` to generate report.")
+
+
+with selection_tab:
+    st.subheader("Best Model Selection")
+    report_path = Path("reports/model_benchmark.json")
+    try:
+        if report_path.exists():
+            rows = json.loads(report_path.read_text())
+            source = "Latest completed benchmark · shared temporal test set"
+        else:
+            # Published comparison from the README, reported to two decimal places.
+            rows = [
+                {"Model": "Baseline", "test_recall": 0.2066},
+                {"Model": "Optuna-tuned LightGBM", "test_recall": 0.3223},
+            ]
+            source = "Published README comparison · run `python -m src.models.benchmark` for the full leaderboard."
+
+        labels = {
+            "test_recall": "Failure recall",
+            "test_precision": "Precision",
+            "test_f2": "F2 score",
+            "test_f1": "F1 score",
+            "test_pr_auc": "Average precision (PR-AUC)",
+            "test_roc_auc": "ROC-AUC",
+        }
+        scores = pd.DataFrame(rows).set_index("Model").rename(columns=labels)
+        scores = scores[[name for name in labels.values() if name in scores]]
+        scores = scores.apply(pd.to_numeric, errors="coerce")
+        scores = scores.where((scores >= 0) & (scores <= 1)).dropna(axis=1, how="all")
+        if scores.empty:
+            raise ValueError("No benchmark scores")
+    except (OSError, ValueError, TypeError, KeyError):
+        st.warning("The benchmark report could not be read. Regenerate it with `python -m src.models.benchmark`.")
+    else:
+        st.caption(source)
+        criterion = st.selectbox("Rank models by", scores.columns.tolist())
+        ranked = scores.sort_values(criterion, ascending=False, kind="stable")
+        best = ranked[criterion].max()
+        leaders = ranked.index[ranked[criterion] == best]
+        st.metric(criterion, f"{best:.2%}")
+        st.write("Highest scoring: " + ", ".join(str(name).replace("_", " ") for name in leaders))
+        st.dataframe(ranked.mul(100).round(2).add_suffix(" (%)"), use_container_width=True)
