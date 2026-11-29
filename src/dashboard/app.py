@@ -442,10 +442,48 @@ with selection_tab:
         st.warning("The benchmark report could not be read. Regenerate it with `python -m src.models.benchmark`.")
     else:
         st.caption(source)
+        names = {
+            "Logistic_Regression_Baseline": "Logistic regression",
+            "Random_Forest_Ensemble": "Random forest",
+            "LightGBM_Default_Baseline": "LightGBM baseline",
+            "LightGBM_Optuna_Champion": "LightGBM · Optuna",
+        }
+        scores = scores.rename(index=names)
         criterion = st.selectbox("Rank models by", scores.columns.tolist())
         ranked = scores.sort_values(criterion, ascending=False, kind="stable")
         best = ranked[criterion].max()
         leaders = ranked.index[ranked[criterion] == best]
-        st.metric(criterion, f"{best:.2%}")
-        st.write("Highest scoring: " + ", ".join(str(name).replace("_", " ") for name in leaders))
+        descriptions = {
+            "Failure recall": "Share of failure-positive records that triggered an alert.",
+            "Precision": "Share of alerts that corresponded to a failure-positive record.",
+            "F2 score": "Balances alert precision and failure recall, weighting recall more heavily.",
+            "F1 score": "Balances alert precision and failure recall equally.",
+            "Average precision (PR-AUC)": "Summarizes precision across recall levels as the alert threshold varies.",
+            "ROC-AUC": "Measures how often a failure-positive record ranks above a negative record.",
+        }
+        st.caption(descriptions[criterion])
+        st.write("**Highest scoring** · " + ", ".join(map(str, leaders)) + f" ({best:.2%})")
+        chart = px.bar(
+            ranked.reset_index(), x=criterion, y="Model", orientation="h",
+            text=criterion, color_discrete_sequence=["#50d5ba"],
+        )
+        chart.update_traces(texttemplate="%{x:.2%}", textposition="outside", cliponaxis=False)
+        chart.update_xaxes(tickformat=".0%", rangemode="tozero")
+        chart.update_yaxes(autorange="reversed", title=None)
+        chart.update_layout(height=280, margin=dict(l=10, r=70, t=15, b=20))
+        st.plotly_chart(chart, use_container_width=True)
+        st.subheader("Model comparison")
         st.dataframe(ranked.mul(100).round(2).add_suffix(" (%)"), use_container_width=True)
+        if {"Precision", "Failure recall"}.issubset(scores.columns):
+            left, right = st.columns(2)
+            first = ranked.iloc[0]
+            left.metric("Failures detected per 100 positive records", f"{100 * first['Failure recall']:.1f}")
+            right.metric("True alerts per 100 alerts", f"{100 * first['Precision']:.1f}")
+            st.caption(f"Operating point for {ranked.index[0]} at the benchmark threshold of 0.50.")
+        with st.expander("How do the models differ?"):
+            st.markdown(
+                "- **Logistic regression** combines the sensor features in a weighted linear score.\n"
+                "- **Random forest** averages trees trained on different samples of the fleet.\n"
+                "- **LightGBM baseline** builds trees sequentially to improve earlier predictions.\n"
+                "- **LightGBM · Optuna** uses tuned tree settings and failure-class weighting."
+            )
