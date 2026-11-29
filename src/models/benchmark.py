@@ -5,13 +5,15 @@ LightGBM Baseline, and LightGBM Optuna Champion) on the exact same temporal
 hold-out test set, logging comprehensive comparison metrics to MLflow.
 """
 
-from pathlib import Path
 import json
+from pathlib import Path
+
 import joblib
 import lightgbm as lgb
 import mlflow
 import numpy as np
 import polars as pl
+import yaml
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -24,7 +26,6 @@ from sklearn.metrics import (
 )
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-import yaml
 
 from src.data.features import compute_telemetry_features
 
